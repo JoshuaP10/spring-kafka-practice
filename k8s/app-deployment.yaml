@@ -1,0 +1,58 @@
+# The consumer app, deployed to the cluster. KEDA scales this Deployment's
+# replicas based on Kafka consumer lag (see keda-scaledobject.yaml).
+#
+# Before applying, replace  with your machine's LAN IP:
+#   IP=$(ipconfig getifaddr en0)
+#   sed -i '' "s//$IP/g" k8s/*.yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: item-store-app
+  labels: { app: item-store-app }
+spec:
+  replicas: 1            # KEDA overrides this between min/max
+  selector:
+    matchLabels: { app: item-store-app }
+  template:
+    metadata:
+      labels: { app: item-store-app }
+    spec:
+      containers:
+        - name: app
+          image: item-store-app:dev
+          imagePullPolicy: IfNotPresent   # use the image loaded into containerd
+          ports:
+            - containerPort: 8080
+          env:
+            # Reach the host's Kafka EXTERNAL listener.
+            - name: SPRING_KAFKA_BOOTSTRAP_SERVERS
+              value: ":9094"
+            # Slow each message down so lag builds under load (the demo lever).
+            - name: APP_PROCESSING_DELAY_MS
+              value: "200"
+            # Keep the demo self-contained: no tracing backend needed in-cluster.
+            - name: MANAGEMENT_TRACING_ENABLED
+              value: "false"
+          readinessProbe:
+            httpGet: { path: /actuator/health, port: 8080 }
+            initialDelaySeconds: 10
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: { path: /actuator/health, port: 8080 }
+            initialDelaySeconds: 25
+            periodSeconds: 10
+          resources:
+            requests: { cpu: "100m", memory: "384Mi" }
+            limits: { cpu: "1", memory: "768Mi" }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: item-store-app
+  labels: { app: item-store-app }
+spec:
+  selector: { app: item-store-app }
+  ports:
+    - name: http
+      port: 80
+      targetPort: 8080

@@ -1,0 +1,25 @@
+# KEDA scales the item-store-app Deployment based on Kafka consumer lag.
+#
+# When total lag for the consumer group exceeds (lagThreshold * replicas),
+# KEDA adds replicas; when lag drains, it scales back down (to minReplicaCount).
+#
+# Replace  first (see app-deployment.yaml header).
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: item-store-consumer
+spec:
+  scaleTargetRef:
+    name: item-store-app
+  pollingInterval: 15      # how often KEDA checks lag (seconds)
+  cooldownPeriod: 60       # wait before scaling back down (seconds)
+  minReplicaCount: 1
+  maxReplicaCount: 12      # capped at the topic's partition count
+  triggers:
+    - type: kafka
+      metadata:
+        bootstrapServers: :9094
+        consumerGroup: item-store-processor
+        topic: item-store-events
+        lagThreshold: "50"          # ~target lag per replica
+        offsetResetPolicy: earliest

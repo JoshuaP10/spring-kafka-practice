@@ -1,0 +1,88 @@
+spring:
+  application:
+    name: item-store-kafka
+
+  # Java 25 virtual threads — Spring Boot maps Tomcat + @KafkaListener work onto
+  # virtual threads with a single switch. Great "latest and greatest" win.
+  threads:
+    virtual:
+      enabled: true
+
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+
+    consumer:
+      group-id: item-store-processor
+      auto-offset-reset: earliest
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      # Wrap the JSON deserializer so malformed payloads become a handled error
+      # (routed to the DLT) instead of poisoning the partition forever.
+      value-deserializer: org.springframework.kafka.support.serializer.ErrorHandlingDeserializer
+      properties:
+        # Spring Boot 4 ships Jackson 3 — use the Jackson 3 deserializer
+        # (the Jackson 2 JsonDeserializer is deprecated and needs com.fasterxml on the classpath).
+        spring.deserializer.value.delegate.class: org.springframework.kafka.support.serializer.JacksonJsonDeserializer
+        spring.json.trusted.packages: com.example.itemstore.model
+        spring.json.value.default.type: com.example.itemstore.model.ItemStoreEvent
+
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.springframework.kafka.support.serializer.JacksonJsonSerializer
+      properties:
+        spring.json.add.type.headers: false
+
+    # Emit producer/consumer spans and propagate trace context through Kafka
+    # headers, so a single trace spans REST -> producer -> topic -> consumer.
+    template:
+      observation-enabled: true
+
+    listener:
+      # Commit the offset after each successfully processed record.
+      ack-mode: record
+      observation-enabled: true
+
+# Topic names (consumed by AppTopicProperties)
+app:
+  topic:
+    main: item-store-events
+    dlt: item-store-events.DLT
+    # Max consumer parallelism = partition count; 12 lets KEDA scale to 12 pods.
+    partitions: 12
+  processing:
+    # Artificial per-message delay to create lag for the KEDA demo (ms).
+    delay-ms: ${APP_PROCESSING_DELAY_MS:0}
+
+server:
+  shutdown: graceful
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus
+  endpoint:
+    health:
+      show-details: always
+  tracing:
+    sampling:
+      # Sample every trace in dev; lower this (e.g. 0.1) in production.
+      probability: 1.0
+  otlp:
+    tracing:
+      # OTLP/HTTP traces endpoint (Tempo). Override via OTLP_TRACING_ENDPOINT.
+      endpoint: ${OTLP_TRACING_ENDPOINT:http://localhost:4318/v1/traces}
+    metrics:
+      export:
+        # Metrics go to Prometheus via /actuator/prometheus, not OTLP.
+        enabled: false
+  metrics:
+    distribution:
+      # Publish histogram buckets so we get percentiles AND exemplars
+      # (exemplars attach the current trace id to bucket samples).
+      percentiles-histogram:
+        http.server.requests: true
+        itemstore.processing.latency: true
+
+logging:
+  level:
+    com.example.itemstore: INFO

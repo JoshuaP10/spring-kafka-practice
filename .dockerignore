@@ -1,0 +1,7 @@
+.git
+.idea
+*.iml
+observability
+k8s
+README.md
+!target/spring-kafka-listener-0.1.0.jar

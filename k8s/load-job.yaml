@@ -1,0 +1,40 @@
+# Burst load: fires thousands of events at the app's REST endpoint, which
+# publishes them to Kafka. Because the consumer is deliberately slow
+# (APP_PROCESSING_DELAY_MS), lag builds quickly and KEDA scales the Deployment.
+#
+# Re-run it with:  kubectl delete job item-store-load --ignore-not-found && kubectl apply -f k8s/load-job.yaml
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: item-store-load
+spec:
+  backoffLimit: 1
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: load
+          image: curlimages/curl:latest
+          command: ["sh", "-c"]
+          args:
+            - |
+              echo "Firing $TOTAL events at $URL ..."
+              i=0
+              while [ "$i" -lt "$TOTAL" ]; do
+                store=$(( (RANDOM % 12) + 1 ))
+                item=$(( (RANDOM % 1000) + 1 ))
+                if [ $((RANDOM % 2)) -eq 0 ]; then v="V-REPLEN"; e="ADD"; else v="A-RETURN"; e="DELETE"; fi
+                curl -s -o /dev/null -X POST "$URL" \
+                  -H 'Content-Type: application/json' \
+                  -d "{\"itemId\":$item,\"storeNbr\":$store,\"validityType\":\"$v\",\"eventType\":\"$e\",\"source\":\"loadgen\"}" &
+                i=$((i + 1))
+                # 50 in flight at a time
+                if [ $((i % 50)) -eq 0 ]; then wait; echo "  sent $i"; fi
+              done
+              wait
+              echo "Done sending $TOTAL events."
+          env:
+            - name: URL
+              value: "http://item-store-app/api/events"
+            - name: TOTAL
+              value: "6000"
